@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sales Dashboard</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f172a;
+      color: #e2e8f0;
+      min-height: 100vh;
+    }
+    header {
+      padding: 20px 30px;
+      background: #1e293b;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #334155;
+    }
+    header h1 { font-size: 20px; font-weight: 600; }
+    .filters { display: flex; gap: 12px; }
+    select, button {
+      background: #334155; color: #e2e8f0; border: 1px solid #475569;
+      padding: 8px 14px; border-radius: 6px; font-size: 14px; cursor: pointer;
+    }
+    button:hover { background: #475569; }
+    main { padding: 24px 30px; max-width: 1400px; margin: 0 auto; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px; margin-bottom: 24px;
+    }
+    .kpi {
+      background: #1e293b; border-radius: 10px; padding: 20px;
+      border: 1px solid #334155;
+    }
+    .kpi .label { color: #94a3b8; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi .value { font-size: 26px; font-weight: 700; margin: 8px 0; }
+    .kpi .delta { font-size: 13px; }
+    .delta.up { color: #22c55e; }
+    .delta.down { color: #ef4444; }
+    .charts {
+      display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 24px;
+    }
+    @media (max-width: 900px) { .charts { grid-template-columns: 1fr; } }
+    .card {
+      background: #1e293b; border-radius: 10px; padding: 20px;
+      border: 1px solid #334155;
+    }
+    .card h2 { font-size: 16px; margin-bottom: 16px; color: #cbd5e1; }
+    canvas { width: 100% !important; height: 300px !important; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #334155; font-size: 14px; }
+    th { color: #94a3b8; font-weight: 500; text-transform: uppercase; font-size: 12px; }
+    tr:hover { background: #243247; }
+    .badge {
+      padding: 4px 10px; border-radius: 12px; font-size: 12px; font-weight: 500;
+    }
+    .badge.completed { background: #14532d; color: #86efac; }
+    .badge.pending { background: #713f12; color: #fde68a; }
+    .badge.cancelled { background: #7f1d1d; color: #fca5a5; }
+    .region-list { display: flex; flex-direction: column; gap: 12px; }
+    .region-row { display: flex; align-items: center; gap: 12px; }
+    .region-name { width: 90px; font-size: 14px; }
+    .bar { flex: 1; height: 10px; background: #334155; border-radius: 5px; overflow: hidden; }
+    .bar-fill { height: 100%; background: linear-gradient(90deg, #3b82f6, #8b5cf6); border-radius: 5px; transition: width 0.6s; }
+    .region-val { width: 70px; text-align: right; font-size: 13px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Sales Dashboard</h1>
+    <div class="filters">
+      <select id="period">
+        <option value="7">Last 7 days</option>
+        <option value="30" selected>Last 30 days</option>
+        <option value="90">Last 90 days</option>
+      </select>
+      <button id="refresh">Refresh</button>
+    </div>
+  </header>
+  <main>
+    <div class="kpi-grid" id="kpis"></div>
+    <div class="charts">
+      <div class="card">
+        <h2>Revenue Trend</h2>
+        <canvas id="revenueChart"></canvas>
+      </div>
+      <div class="card">
+        <h2>Sales by Region</h2>
+        <div class="region-list" id="regions"></div>
+      </div>
+    </div>
+    <div class="charts">
+      <div class="card">
+        <h2>Revenue by Category</h2>
+        <canvas id="categoryChart"></canvas>
+      </div>
+      <div class="card">
+        <h2>Recent Transactions</h2>
+        <table>
+          <thead><tr><th>Order</th><th>Customer</th><th>Product</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody id="transactions"></tbody>
+        </table>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const categories = ["Electronics", "Apparel", "Home", "Sports", "Books"];
+    const regions = ["North", "South", "East", "West"];
+    const statuses = ["completed", "pending", "cancelled"];
+
+    function rnd(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+    function money(n) { return "$" + n.toLocaleString(); }
+
+    let data = null;
+
+    function generate(days) {
+      const revenueTrend = [];
+      let total = 0;
+      for (let i = days - 1; i >= 0; i--) {
+        const v = rnd(2000, 8000);
+        revenueTrend.push({ label: `Day ${days - i}`, value: v });
+        total += v;
+      }
+      const catData = categories.map(c => ({ name: c, value: rnd(5000, 25000) }));
+      const regionData = regions.map(r => ({ name: r, value: rnd(10000, 40000) }));
+      const txns = Array.from({ length: 12 }, (_, i) => ({
+        order: `#ORD-${1000 + i}`,
+        customer: ["Acme Corp", "Globex", "Initech", "Umbrella", "Stark Ind"][rnd(0,4)],
+        product: categories[rnd(0, categories.length-1)],
+        amount: rnd(50, 1500),
+        status: statuses[rnd(0,2)]
+      }));
+      const orders = rnd(120, 480);
+      const avgOrder = Math.round(total / orders);
+      const customers = rnd(40, 120);
+      return { revenueTrend, catData, regionData, txns, total, orders, avgOrder, customers };
+    }
+
+    function renderKPIs(d) {
+      const items = [
+        { label: "Total Revenue", value: money(d.total), delta: "+12.4%", up: true },
+        { label: "Orders", value: d.orders.toLocaleString(), delta: "+8.1%", up: true },
+        { label: "Avg Order Value", value: money(d.avgOrder), delta: "-2.3%", up: false },
+        { label: "New Customers", value: d.customers.toLocaleString(), delta: "+5.7%", up: true },
+      ];
+      document.getElementById("kpis").innerHTML = items.map(k => `
+        <div class="kpi">
+          <div class="label">${k.label}</div>
+          <div class="value">${k.value}</div>
+          <div class="delta ${k.up ? "up" : "down"}">${k.delta} vs last period</div>
+        </div>
+      `).join("");
+    }
+
+    function drawLineChart(canvas, points) {
+      const ctx = canvas.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+      const w = rect.width, h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+      const max = Math.max(...points.map(p => p.value));
+      const min = Math.min(...points.map(p => p.value));
+      const pad = 20;
+      const step = (w - pad*2) / (points.length - 1);
+      // grid
+      ctx.strokeStyle = "#334155";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = pad + (h - pad*2) * (i / 4);
+        ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke();
+      }
+      // line
+      ctx.strokeStyle = "#3b82f6";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        const x = pad + i * step;
+        const y = h - pad - ((p.value - min) / (max - min)) * (h - pad*2);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+      // fill
+      ctx.lineTo(w - pad, h - pad);
+      ctx.lineTo(pad, h - pad);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "rgba(59,130,246,0.3)");
+      grad.addColorStop(1, "rgba(59,130,246,0)");
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+
+    function drawBarChart(canvas, items) {
+      const ctx = canvas.getContext("2d");
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+      const w = rect.width, h = rect.height;
+      ctx.clearRect(0, 0, w, h);
+      const max = Math.max(...items.map(i => i.value));
+      const barW = (w - 40) / items.length - 16;
+      items.forEach((it, i) => {
+        const x = 20 + i * ((w - 40) / items.length);
+        const bh = (it.value / max) * (h - 60);
+        const y = h - 30 - bh;
+        const grad = ctx.createLinearGradient(x, y, x, y + bh);
+        grad.addColorStop(0, "#8b5cf6");
+        grad.addColorStop(1, "#3b82f6");
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, barW, bh);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(it.name, x + barW/2, h - 10);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillText(money(it.value), x + barW/2, y - 6);
+      });
+    }
+
+    function renderRegions(d) {
+      const max = Math.max(...d.regionData.map(r => r.value));
+      document.getElementById("regions").innerHTML = d.regionData.map(r => `
+        <div class="region-row">
+          <div class="region-name">${r.name}</div>
+          <div class="bar"><div class="bar-fill" style="width:${(r.value/max*100).toFixed(1)}%"></div></div>
+          <div class="region-val">${money(r.value)}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderTransactions(d) {
+      document.getElementById("transactions").innerHTML = d.txns.map(t => `
+        <tr>
+          <td>${t.order}</td>
+          <td>${t.customer}</td>
+          <td>${t.product}</td>
+          <td>${money(t.amount)}</td>
+          <td><span class="badge ${t.status}">${t.status}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    function renderAll() {
+      const days = parseInt(document.getElementById("period").value);
+      data = generate(days);
+      renderKPIs(data);
+      renderRegions(data);
+      renderTransactions(data);
+      requestAnimationFrame(() => {
+        drawLineChart(document.getElementById("revenueChart"), data.revenueTrend);
+        drawBarChart(document.getElementById("categoryChart"), data.catData);
+      });
+    }
+
+    document.getElementById("period").addEventListener("change", renderAll);
+    document.getElementById("refresh").addEventListener("click", renderAll);
+    window.addEventListener("resize", () => {
+      if (data) {
+        drawLineChart(document.getElementById("revenueChart"), data.revenueTrend);
+        drawBarChart(document.getElementById("categoryChart"), data.catData);
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
